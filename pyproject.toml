@@ -13,6 +13,8 @@ dependencies = [
     "numpy>=1.26",
     "opencv-python-headless>=4.9",
     "pycocotools>=2.0.7",
+    "pillow>=10.1",
+    "scipy>=1.11",
 ]
 
 [project.optional-dependencies]
@@ -23,6 +25,9 @@ blikdet = "blikdet.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"blikdet.third_party.dfine" = ["LICENSE"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

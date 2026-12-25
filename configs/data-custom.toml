@@ -1,0 +1,5 @@
+# Свои данные: фото в data/custom/images, разметка из blikdet split
+train_images = "data/custom/images"
+train_annotations = "data/custom/train.json"
+val_images = "data/custom/images"
+val_annotations = "data/custom/val.json"

@@ -282,6 +282,9 @@ def grid(features: list[Tensor]) -> tuple[Tensor, Tensor]:
 
 
 class Detector(nn.Module):
+    stretch = False  # пропорции изображения сохраняются
+    image_size = 640
+
     def __init__(self, size: str = "s", num_classes: int = 80):
         super().__init__()
         self.size, self.num_classes = size, num_classes

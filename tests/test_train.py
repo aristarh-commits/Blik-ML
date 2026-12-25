@@ -4,7 +4,8 @@ import pytest
 import torch
 
 from blikdet.data import AugmentConfig
-from blikdet.train import DataConfig, Recipe, load_detector, load_matching, train
+from blikdet.checkpoint import load_detector, load_matching
+from blikdet.train import DataConfig, Recipe, train
 
 
 @pytest.fixture

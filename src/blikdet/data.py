@@ -13,6 +13,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import torch
+from PIL import Image
 from torch import Tensor
 from torch.utils.data import Dataset
 
@@ -160,11 +161,7 @@ class CocoAnnotations:
         return len(self.files)
 
     def image(self, i: int) -> np.ndarray:
-        path = self.image_root / str(self.files[i])
-        image = cv2.imread(str(path), cv2.IMREAD_COLOR)
-        if image is None:
-            raise FileNotFoundError(f"не удалось прочитать изображение {path}")
-        return image
+        return read_image(self.image_root / str(self.files[i]))
 
     def shapes(self, i: int) -> Shapes:
         first, last = self.object_start[i : i + 2]
@@ -179,9 +176,24 @@ class CocoAnnotations:
         )
 
 
-def fit(image: np.ndarray, size: int) -> tuple[np.ndarray, np.ndarray]:
-    """Масштабирует так, чтобы длинная сторона стала size. Возвращает множители по x и y."""
+def read_image(path: Path) -> np.ndarray:
+    """BGR. Через буфер, а не cv2.imread: тот в Windows не открывает пути с кириллицей."""
+    image = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        raise ValueError(f"не удалось прочитать изображение {path}")
+    return image
+
+
+def fit(image: np.ndarray, size: int, stretch: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    """Масштабирует так, чтобы длинная сторона стала size, или растягивает до квадрата.
+
+    Возвращает изображение и множители по x и y.
+    """
     h, w = image.shape[:2]
+    if stretch:
+        # Pillow, в отличие от OpenCV, сглаживает при уменьшении; так же готовили данные авторы D-FINE
+        resized = Image.fromarray(image).resize((size, size), Image.Resampling.BILINEAR)
+        return np.array(resized), np.array((size / w, size / h), np.float32)
     ratio = size / max(h, w)
     new_w, new_h = min(math.ceil(w * ratio), size), min(math.ceil(h * ratio), size)
     if (new_w, new_h) != (w, h):
@@ -192,8 +204,9 @@ def fit(image: np.ndarray, size: int) -> tuple[np.ndarray, np.ndarray]:
 class TrainingSet(Dataset):
     """Изображения size x size с аугментациями и таблица (N, 5): класс и рамка в пикселях."""
 
-    def __init__(self, annotations: CocoAnnotations, size: int = 640, augment: AugmentConfig = AugmentConfig()):
-        self.annotations, self.size, self.augment = annotations, size, augment
+    def __init__(self, annotations: CocoAnnotations, size: int = 640, augment: AugmentConfig = AugmentConfig(),
+                 stretch: bool = False):  # fmt: skip
+        self.annotations, self.size, self.augment, self.stretch = annotations, size, augment, stretch
 
     def __len__(self) -> int:
         return len(self.annotations)
@@ -230,7 +243,7 @@ class TrainingSet(Dataset):
         return _warp(image, shapes, self.size, a, rng)
 
     def _load(self, i: int) -> tuple[np.ndarray, Shapes]:
-        image, ratio = fit(self.annotations.image(i), self.size)
+        image, ratio = fit(self.annotations.image(i), self.size, self.stretch)
         shapes = self.annotations.shapes(i)
         return image, shapes.moved(shapes.vertices * ratio)
 

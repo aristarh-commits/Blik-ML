@@ -1,22 +1,36 @@
-"""Команды: blikdet train, blikdet evaluate, blikdet info."""
+"""Команды: blikdet fetch, split, train, evaluate, predict, info."""
 
 import argparse
 
 import torch
 from torch.utils.flop_counter import FlopCounterMode
 
+from .checkpoint import load_detector
 from .data import CocoAnnotations
 from .evaluate import ValidationSet, evaluate
 from .model import SIZES, Detector
-from .train import load_data_config, load_detector, load_recipe, train
+from .predict import predict
+from .split import split
+from .train import load_data_config, load_recipe, train
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="blikdet", description="Детектор объектов без NMS")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    p = commands.add_parser("train", help="обучить модель")
-    p.add_argument("recipe", help="рецепт, например configs/coco-s.toml")
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+
+    p = commands.add_parser("fetch", help="скачать готовую D-FINE, обученную на COCO")
+    p.add_argument("size", choices=("n", "s"))
+    p.add_argument("output", help="куда сохранить, например weights/dfine-s.pt")
+
+    p = commands.add_parser("split", help="поделить разметку COCO на обучающую и проверочную")
+    p.add_argument("annotations")
+    p.add_argument("output", help="папка для train.json и val.json")
+    p.add_argument("--val", type=float, default=0.2, help="доля проверочных фото")
+
+    p = commands.add_parser("train", help="обучить собственную сеть или дообучить D-FINE")
+    p.add_argument("recipe", help="рецепт: configs/coco-s.toml, configs/dfine-s.toml и другие")
     p.add_argument("--data", required=True, help="пути к данным, например configs/data-coco.toml")
     p.add_argument("--output", required=True, help="папка для весов и журнала")
     p.add_argument("--weights", help="начальные веса: best.pt предыдущего этапа")
@@ -24,25 +38,44 @@ def main() -> None:
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--device")
 
+    p = commands.add_parser("predict", help="распознать фото")
+    p.add_argument("weights")
+    p.add_argument("source", help="фото или папка")
+    p.add_argument("output", help="папка для картинок с рамками и predictions.json")
+    p.add_argument("--threshold", type=float, default=0.4, help="минимальная уверенность")
+    p.add_argument("--image-size", type=int)
+    p.add_argument("--device", default=device)
+
     p = commands.add_parser("evaluate", help="посчитать mAP")
     p.add_argument("weights")
     p.add_argument("--data", required=True)
     p.add_argument("--mode", choices=("one", "many"), default="one", help="one — без NMS, many — с NMS")
-    p.add_argument("--image-size", type=int, default=640)
+    p.add_argument("--image-size", type=int)
     p.add_argument("--batch", type=int, default=32)
     p.add_argument("--workers", type=int, default=8)
-    p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    p.add_argument("--device", default=device)
 
     commands.add_parser("info", help="параметры и FLOPs всех размеров")
     args = parser.parse_args()
 
-    if args.command == "train":
+    if args.command == "fetch":
+        from .dfine import fetch
+
+        fetch(args.size, args.output)
+    elif args.command == "split":
+        split(args.annotations, args.output, args.val)
+    elif args.command == "predict":
+        model, names = load_detector(args.weights, args.image_size)
+        model = model.for_deployment().to(args.device, memory_format=torch.channels_last)
+        predict(model, names, args.source, args.output, args.threshold)
+    elif args.command == "train":
         train(load_recipe(args.recipe), load_data_config(args.data), args.output, args.weights, args.resume,
               args.device, args.workers)  # fmt: skip
     elif args.command == "evaluate":
-        model, _ = load_detector(args.weights)
+        model, _ = load_detector(args.weights, args.image_size)
         data = load_data_config(args.data)
-        dataset = ValidationSet(CocoAnnotations(data.val_annotations, data.val_images), args.image_size)
+        annotations = CocoAnnotations(data.val_annotations, data.val_images)
+        dataset = ValidationSet(annotations, model.image_size, model.stretch)
         model = model.for_deployment(args.mode).to(args.device, memory_format=torch.channels_last)
         for name, value in evaluate(model, dataset, args.mode, args.batch, args.workers).items():
             print(f"{name:10} {value}")

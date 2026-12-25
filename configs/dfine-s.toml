@@ -1,0 +1,11 @@
+# Дообучение готовой D-FINE-S на своих данных, можно на процессоре. Основной вариант.
+# Начальные веса: blikdet fetch s weights/dfine-s.pt
+kind = "dfine"
+size = "s"
+epochs = 30
+batch = 8
+learning_rate = 0.0004
+
+[augment]
+mosaic = 0.5
+scale = 0.3
