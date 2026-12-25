@@ -1,0 +1,15 @@
+# Этап 1 для размера s: предобучение на Objects365 v1
+size = "s"
+epochs = 150
+plain_epochs = 8
+evaluate_every = 10
+muon = 0.5
+sgd = 0.5
+
+[loss]
+one_candidates = 1
+
+[augment]
+mixup = 0.05
+copy_paste = 0.15
+scale = 0.9

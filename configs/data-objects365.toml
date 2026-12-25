@@ -1,0 +1,5 @@
+# Objects365 v1, разметка в формате COCO
+train_images = "data/objects365/train"
+train_annotations = "data/objects365/annotations/objects365_train.json"
+val_images = "data/objects365/val"
+val_annotations = "data/objects365/annotations/objects365_val.json"

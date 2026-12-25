@@ -1,0 +1,14 @@
+# Этап 1 для размера n: предобучение на Objects365 v1
+size = "n"
+epochs = 150
+plain_epochs = 8
+evaluate_every = 10
+muon = 0.45
+sgd = 0.55
+
+[loss]
+one_candidates = 1
+
+[augment]
+copy_paste = 0.1
+scale = 0.5

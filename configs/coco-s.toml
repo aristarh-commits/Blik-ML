@@ -1,0 +1,35 @@
+# Этап 2 для размера s: COCO после Objects365. Ориентир — 47,8 mAP без NMS
+size = "s"
+epochs = 70
+learning_rate = 0.00038
+final_fraction = 0.88219
+momentum = 0.94751
+weight_decay = 0.00027
+muon = 0.4355
+sgd = 0.47908
+class_lr_scale = 3.48357
+warmup_epochs = 0.98745
+warmup_momentum = 0.54064
+warmup_bias_lr = 0.05684
+
+[loss]
+box = 9.83241
+cls = 0.64896
+l1 = 0.95824
+one_candidates = 5
+many_end = 0.70518
+
+[augment]
+mosaic = 0.99182
+mixup = 0.05
+copy_paste = 0.40413
+scale = 0.9
+translate = 0.27484
+degrees = 0.00012
+shear = 0.00136
+perspective = 0.00074
+flip_horizontal = 0.30393
+flip_vertical = 0.00653
+hue = 0.01315
+saturation = 0.35348
+value = 0.19383
