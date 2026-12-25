@@ -33,6 +33,8 @@ pytest
 
 ## Обучение
 
+Что можно сделать без видеокарты, описано в [исследовании](docs/yolo26-study.md#если-gpu-пока-нет).
+
 Нужна видеокарта NVIDIA с поддержкой bf16 (Ampere и новее). Пути к данным задаются в `configs/data-*.toml`, разметка — в формате COCO.
 
 Быстрая проверка рецепта: размер s только на COCO, ориентир около 47 mAP.
@@ -41,7 +43,7 @@ pytest
 blikdet train configs/coco-scratch-s.toml --data configs/data-coco.toml --output runs/scratch-s
 ```
 
-Полный путь к показателям YOLO26s — сначала Objects365, затем COCO:
+Полный путь к показателям YOLO26s — сначала Objects365, затем COCO. Перед использованием в продукте проверьте лицензию Objects365: в стороннем каталоге набор числится некоммерческим.
 
 ```bash
 blikdet train configs/objects365-s.toml --data configs/data-objects365.toml --output runs/objects365-s
