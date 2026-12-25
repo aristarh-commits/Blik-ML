@@ -96,3 +96,22 @@ def test_loss_scales_with_batch_but_not_with_target_order():
     first = DetectionLoss()(predictions, targets, (64, 64))[0]
     second = DetectionLoss()(predictions, targets[[2, 1, 0]], (64, 64))[0]
     torch.testing.assert_close(first, second)
+
+
+def test_mixed_precision_matches_full_precision():
+    """На видеокарте сеть считает в bf16, а ошибка — всегда в fp32."""
+    torch.manual_seed(0)
+    model, images = Detector("n", 2).train(), torch.rand(2, 3, 128, 128)
+    targets = torch.tensor([[0.0, 0, 10, 10, 90, 80], [1, 1, 40, 30, 120, 120]])
+    results = []
+    for enabled in (False, True):
+        with torch.autocast("cpu", torch.bfloat16, enabled=enabled):
+            predictions = model(images)
+        assert predictions["one"].logits.dtype == (torch.bfloat16 if enabled else torch.float32)
+        loss = DetectionLoss()(predictions, targets, (128, 128))[0]
+        model.zero_grad()
+        loss.backward()
+        assert loss.dtype == torch.float32
+        assert all(p.grad.dtype == torch.float32 and p.grad.isfinite().all() for p in model.parameters())
+        results.append(loss.detach())
+    torch.testing.assert_close(results[0], results[1], rtol=0.05, atol=0)
