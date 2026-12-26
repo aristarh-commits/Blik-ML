@@ -6,7 +6,7 @@ import pytest
 import torch
 
 from blikdet import reference
-from blikdet.reference import Reference, grade, inspect, learn, load_reference, regions, select
+from blikdet.reference import Reference, boundary, grade, inspect, learn, load_reference, regions, relate, select
 
 
 @pytest.fixture(scope="module")
@@ -39,7 +39,7 @@ def model(folders):
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(reference, "BANK", 300)
         patch.setattr(reference, "CANDIDATES", 1500)
-        return learn(folders / "годные", folders / "backbone.pth", folders / "m.pt", 0.0, 256)
+        return learn(folders / "годные", folders / "backbone.pth", folders / "m.pt", 0.01, 256)
 
 
 def test_finds_the_spot_and_keeps_the_good_part(folders, model, tmp_path):
@@ -60,14 +60,15 @@ def test_saved_model_gives_the_same_grades(folders, model):
     assert float(loaded.threshold) == float(model.threshold)
     with torch.inference_mode():
         first, second = (grade(m.compare(m.describe(image))) for m in (model, loaded))
-    assert first == pytest.approx(second, abs=1e-3)
+    assert first == pytest.approx(second, rel=2e-3)  # память в файле округлена вдвое
 
 
 def test_compare_is_the_distance_to_the_nearest_remembered_patch():
     model = Reference(256, bank=4)
     unit = torch.nn.functional.normalize(torch.randn(10, 2, 768, generator=torch.Generator().manual_seed(0)), dim=2)
     vectors = unit.flatten(1)
-    heat = model.compare(vectors[:6].view(2, 3, -1), vectors[6:])
+    model.bank = vectors[6:]
+    heat = model.compare(vectors[:6].view(2, 3, -1))
     assert torch.allclose(heat.flatten(), torch.cdist(vectors[:6], vectors[6:]).amin(1), atol=1e-3)
 
 
@@ -86,6 +87,51 @@ def test_regions_scale_to_the_photo():
     assert regions(heat, 5.0, 800, 200).shape == (0, 6)
 
 
+def test_regions_hide_places_much_weaker_than_the_main_one():
+    heat = np.zeros((4, 8))
+    heat[0, 0], heat[2, 5] = 1.1, 3.0
+    assert regions(heat, 1.0, 800, 400)[:, :4].tolist() == [[500, 200, 600, 300]]
+
+
+@pytest.mark.parametrize(("photos", "expected"), [(30, 1 / 31), (100, 3 / 101), (250, 7 / 251)])
+def test_boundary_keeps_the_promised_share_of_false_alarms(photos, expected):
+    rng = np.random.default_rng(0)
+    shares = [1 - boundary(rng.random(photos).tolist(), 0.03) for _ in range(4000)]
+    assert np.mean(shares) == pytest.approx(expected, abs=0.002)
+
+
+def test_one_bad_photo_among_good_ones_does_not_move_the_boundary():
+    good = (1.25 + 0.05 * np.random.default_rng(0).standard_normal(30)).tolist()
+    clean, spoiled = boundary(good, 0.03), boundary([*good, 1.9], 0.03)
+    assert clean == max(good)
+    assert spoiled < 1.5
+    assert boundary([1.0] * 20, 0.03) == 1.0
+
+
+def test_learn_names_the_odd_photo(folders, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(reference, "BANK", 300)
+    monkeypatch.setattr(reference, "CANDIDATES", 1500)
+    for source in [*(folders / "годные").iterdir(), folders / "проверка" / "б_пятно.png"]:
+        (tmp_path / "годные").mkdir(exist_ok=True)
+        (tmp_path / "годные" / source.name).write_bytes(source.read_bytes())
+    learn(tmp_path / "годные", folders / "backbone.pth", tmp_path / "m.pt", 0.03, 256)
+    printed = capsys.readouterr().out
+    assert "б_пятно.png" in printed and "нужно хотя бы 33 фото" in printed
+
+
+def test_training_photos_are_graded_as_if_unseen(folders, model):
+    photos = [reference.read_image(p) for p in (folders / "годные").iterdir()]
+    with torch.inference_mode():
+        seen = [grade(model.compare(model.describe(photo))) for photo in photos]
+    assert max(seen) < float(model.threshold)
+
+
+def test_relate_forgives_places_that_always_differ():
+    distances, numbers = torch.tensor([[0.4, 0.9], [0.4, 0.9]]), torch.tensor([[0, 1], [1, 0]])
+    calm, restless = relate(distances, numbers, torch.tensor([0.1, 0.8])).tolist()
+    assert calm == pytest.approx(4, abs=0.01) and restless == pytest.approx(0.5, abs=0.01)
+
+
 def test_clear_errors(folders, tmp_path):
     with pytest.raises(ValueError, match="нужно хотя бы"):
         learn(folders / "проверка", folders / "backbone.pth", tmp_path / "m.pt")
@@ -94,3 +140,6 @@ def test_clear_errors(folders, tmp_path):
     torch.save({"kind": "dfine"}, tmp_path / "other.pt")
     with pytest.raises(ValueError, match="команда learn"):
         load_reference(tmp_path / "other.pt")
+    torch.save({"kind": "reference", "model": {}}, tmp_path / "old.pt")
+    with pytest.raises(ValueError, match="прежней версией"):
+        load_reference(tmp_path / "old.pt")

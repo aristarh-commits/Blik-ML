@@ -3,10 +3,14 @@
 Метод — PatchCore (Roth et al., «Towards Total Recall in Industrial Anomaly Detection», CVPR 2022). Готовая сеть
 описывает каждый участок фото набором признаков. Модель запоминает участки годных изделий, а на новом фото ищет
 те, что не похожи ни на один из запомненных. Сама сеть не обучается, поэтому хватает процессора.
+
+Отличие от статьи: отклонение делится на обычное для похожих участков годных изделий. Пёстрая фактура, блики и фон
+отличаются от фото к фото и у годных, поэтому там модель терпимее, а на ровных местах строже.
 """
 
 import csv
 import json
+import math
 import time
 from pathlib import Path
 
@@ -27,7 +31,11 @@ SHA256 = "a72ad8d32902c90f5fa07f642034955d0ed9149c46d4d97f0e2ec36344d24bea"
 BANK = 8000  # сколько участков хранит модель
 CANDIDATES = 60000  # из скольких участков они выбираются
 PEAK = 0.003  # оценка фото — среднее по этой доле самых непохожих участков
-FOLDS = 5
+NEIGHBOURS = 5  # по скольким похожим участкам берётся обычное отклонение
+SHARPNESS = 40.0  # насколько быстро падает вес более далёких из них
+CAUTION = 3.0  # участок с малым числом наблюдений тянется к среднему, как будто таких наблюдений ещё три
+VISIBLE = 0.35  # на фото отмечаются места не слабее этой доли самого сильного превышения
+ODD = 3.5  # фото дальше стольких обычных разбросов от середины считается подозрительным
 LEAST_PHOTOS = 10
 
 
@@ -45,6 +53,7 @@ class Reference(nn.Module):
         self.register_buffer("mean", torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1), persistent=False)
         self.register_buffer("deviation", torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1), persistent=False)
         self.register_buffer("bank", torch.zeros(bank, sum(self.backbone._out_channels[1:3])))
+        self.register_buffer("usual", torch.ones(bank))  # обычное отклонение возле каждого участка памяти
         self.register_buffer("threshold", torch.tensor(float("inf")))
 
     def describe(self, image: np.ndarray) -> torch.Tensor:
@@ -57,12 +66,45 @@ class Reference(nn.Module):
         levels[0] = F.interpolate(levels[0], coarse.shape[-2:], mode="bilinear", align_corners=False)
         return torch.cat([F.normalize(level, dim=1) for level in levels], 1)[0].permute(1, 2, 0)
 
-    def compare(self, patches: torch.Tensor, bank: torch.Tensor | None = None) -> torch.Tensor:
-        """Расстояние от каждого участка до самого похожего из запомненных."""
-        bank = self.bank if bank is None else bank
-        closest = [(part @ bank.T).amax(1) for part in patches.flatten(0, 1).split(1024)]
-        # длина каждого вектора — корень из двух: он склеен из двух единичных
-        return (4 - 2 * torch.cat(closest)).clamp(min=0).sqrt().view(patches.shape[:2])
+    def nearest(self, patches: torch.Tensor, skip: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
+        """Расстояния до самых похожих из запомненных участков и их номера. Участки skip не учитываются."""
+        distances, numbers = [], []
+        for part in patches.flatten(0, 1).split(1024):
+            likeness = part @ self.bank.T
+            if skip is not None:
+                likeness[:, skip] = -torch.inf
+            closest = likeness.topk(min(NEIGHBOURS, len(self.bank)), 1)
+            # длина каждого вектора — корень из двух: он склеен из двух единичных
+            distances.append((4 - 2 * closest.values).clamp(min=0).sqrt())
+            numbers.append(closest.indices)
+        return torch.cat(distances), torch.cat(numbers)
+
+    def compare(self, patches: torch.Tensor) -> torch.Tensor:
+        """Во сколько раз каждый участок отличается от запомненных сильнее обычного."""
+        return relate(*self.nearest(patches), self.usual).view(patches.shape[:2])
+
+
+def relate(distances: torch.Tensor, numbers: torch.Tensor, usual: torch.Tensor) -> torch.Tensor:
+    weight = torch.exp(SHARPNESS * (distances[:, :1] - distances))
+    return distances[:, 0] * weight.sum(1) / (usual[numbers] * weight).sum(1)
+
+
+def ceiling(grades: list[float]) -> float:
+    """Оценка, выше которой фото слишком непохоже на остальные годные. Сами такие фото на неё почти не влияют."""
+    logs = np.log(grades)
+    middle = np.median(logs)
+    spread = 1.4826 * np.median(np.abs(logs - middle))
+    return float(np.exp(middle + ODD * spread)) if spread > 0 else math.inf
+
+
+def boundary(grades: list[float], false_alarms: float) -> float:
+    """Граница, выше которой новое годное фото окажется в среднем с вероятностью около false_alarms.
+
+    Обычный квантиль здесь занижен: при 30 фото вместо 3 % тревог он даёт 6 %. Потолок нужен на случай, если среди
+    годных попался брак: без него одно такое фото поднимает границу так, что модель пропускает почти всё.
+    """
+    place = math.ceil((len(grades) + 1) * (1 - false_alarms) - 1e-9)
+    return min(sorted(grades)[min(place, len(grades)) - 1], ceiling(grades))
 
 
 def grade(heat: torch.Tensor) -> float:
@@ -100,14 +142,14 @@ def learn(source: str | Path, backbone: str | Path, output: str | Path, false_al
           image_size: int = 896, device: str = "cpu") -> Reference:  # fmt: skip
     """Запоминает годные изделия из папки и подбирает границу.
 
-    Граница такая, чтобы ошибочно забраковать долю false_alarms годных. Каждое фото при этом сравнивается
-    с памятью, в которой его самого нет: иначе оно выглядело бы идеальным и граница вышла бы слишком строгой.
+    Граница такая, чтобы ошибочно забраковать долю false_alarms годных. Каждое фото при этом оценивается так,
+    будто модель его не видела: иначе оно выглядело бы идеальным и граница вышла бы слишком строгой.
     """
     paths = list_images(Path(source))
     if len(paths) < LEAST_PHOTOS:
         raise ValueError(f"в {source} {len(paths)} фото, нужно хотя бы {LEAST_PHOTOS}, а лучше от 50")
-    if not 0 <= false_alarms < 1:
-        raise ValueError("доля ложных тревог должна быть от 0 до 1")
+    if not 0 < false_alarms < 1:
+        raise ValueError("доля ложных тревог должна быть больше 0 и меньше 1")
     model = Reference(image_size)
     weights = torch.load(backbone, map_location="cpu", weights_only=True)
     model.backbone.load_state_dict({k: v for k, v in weights.items() if not k.startswith("stages.3.")})
@@ -121,15 +163,32 @@ def learn(source: str | Path, backbone: str | Path, output: str | Path, false_al
         pieces.append(patches[torch.randperm(len(patches), generator=generator)[:portion].to(device)])
     owner = torch.arange(len(paths)).repeat_interleave(torch.tensor([len(p) for p in pieces])).to(device)
     candidates = torch.cat(pieces)
-    fold = torch.randperm(len(paths), generator=generator) % FOLDS
-    grades = []
-    for k in range(FOLDS):
-        others = candidates[fold.to(device)[owner] != k]
-        bank = others[select(others, BANK)]
-        for i in (fold == k).nonzero().flatten().tolist():
-            grades.append(grade(model.compare(model.describe(read_image(paths[i])), bank)))
-    model.bank = candidates[select(candidates, BANK)]
-    model.threshold.fill_(float(np.quantile(grades, 1 - false_alarms)))
+    chosen = select(candidates, BANK)
+    model.bank, owner = candidates[chosen], owner[chosen]
+
+    # у каждого фото — отклонения от участков, взятых с других фото
+    measured = [model.nearest(model.describe(read_image(path)), owner == i) for i, path in enumerate(paths)]
+    size = len(model.bank)
+    counts = torch.stack([torch.bincount(numbers[:, 0], minlength=size) for _, numbers in measured])
+    sums = torch.stack([torch.bincount(n[:, 0], d[:, 0].double(), size) for d, n in measured])
+    average = sums.sum() / counts.sum()
+
+    def usual(count: torch.Tensor, total: torch.Tensor) -> torch.Tensor:
+        return ((total + CAUTION * average) / (count + CAUTION)).float()
+
+    count, total = counts.sum(0), sums.sum(0)
+    grades = [grade(relate(d, n, usual(count - counts[i], total - sums[i]))) for i, (d, n) in enumerate(measured)]
+    model.usual = usual(count, total)
+    model.threshold.fill_(boundary(grades, false_alarms))
+    top = ceiling(grades)
+    odd = sorted(((g, p) for g, p in zip(grades, paths) if g > top), reverse=True)
+    if odd:
+        print("Эти фото сильно отличаются от остальных годных. Если на них брак, уберите их и повторите learn:")
+        for value, path in odd:
+            print(f"  {path} — отклонение {value / float(model.threshold):.2f}")
+    if (len(paths) + 1) * false_alarms < 1:
+        print(f"Для {false_alarms:.1%} ложных тревог нужно хотя бы {math.ceil(1 / false_alarms) - 1} фото, "
+              f"а здесь {len(paths)}: тревог будет больше")  # fmt: skip
 
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -144,6 +203,8 @@ def load_reference(path: str | Path) -> Reference:
     saved = torch.load(path, map_location="cpu", weights_only=True)
     if saved.get("kind") != "reference":
         raise ValueError(f"{path} — не модель по годным образцам: её создаёт команда learn")
+    if "usual" not in saved["model"]:
+        raise ValueError(f"{path} создан прежней версией: повторите команду learn")
     model = Reference(saved["image_size"], len(saved["model"]["bank"]))
     model.load_state_dict(saved["model"])
     return model.eval()
@@ -151,11 +212,14 @@ def load_reference(path: str | Path) -> Reference:
 
 def regions(heat: np.ndarray, threshold: float, width: int, height: int) -> np.ndarray:
     """Рамки вокруг непохожих участков: x1, y1, x2, y2, во сколько раз превышена граница, класс 0."""
+    visible = threshold + VISIBLE * max(float(heat.max()) - threshold, 0)
     count, areas = cv2.connectedComponents((heat > threshold).astype(np.uint8))
     scale = np.array([width / heat.shape[1], height / heat.shape[0]])
     rows = []
     for k in range(1, count):
         y, x = np.nonzero(areas == k)
+        if heat[y, x].max() < visible:
+            continue
         rows.append([*(scale * (x.min(), y.min())), *(scale * (x.max() + 1, y.max() + 1)), heat[y, x].max() / threshold, 0])
     return np.array(rows, np.float64).reshape(-1, 6)
 
