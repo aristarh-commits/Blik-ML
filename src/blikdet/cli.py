@@ -7,7 +7,7 @@ from torch.utils.flop_counter import FlopCounterMode
 
 from .checkpoint import load_detector
 from .data import CocoAnnotations
-from .evaluate import ValidationSet, evaluate
+from .evaluate import ValidationSet, detect, inspection, score
 from .model import SIZES, Detector
 from .predict import predict
 from .split import split
@@ -77,8 +77,12 @@ def main() -> None:
         annotations = CocoAnnotations(data.val_annotations, data.val_images)
         dataset = ValidationSet(annotations, model.image_size, model.stretch)
         model = model.for_deployment(args.mode).to(args.device, memory_format=torch.channels_last)
-        for name, value in evaluate(model, dataset, args.mode, args.batch, args.workers).items():
+        detections = detect(model, dataset, args.mode, args.batch, args.workers)
+        for name, value in score(annotations, detections).items():
             print(f"{name:10} {value}")
+        for row in inspection(annotations, detections):
+            print(f"порог {row['threshold']:.2f}: поймано {row['caught']:.0%} фото с объектами, "
+                  f"ложных тревог {row['false_alarms']:.0%}")  # fmt: skip
     else:
         for size in SIZES:
             parameters, flops = complexity(size)

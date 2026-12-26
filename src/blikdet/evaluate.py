@@ -161,3 +161,25 @@ def evaluate(model: nn.Module, dataset: ValidationSet, mode: Mode = "one", batch
     detections = detect(model.eval(), dataset, mode, batch_size, workers)
     model.train(training)
     return score(dataset.annotations, detections)
+
+
+def inspection(annotations: CocoAnnotations, detections: np.ndarray,
+               alarms: tuple[float, ...] = (0.0, 0.05, 0.1)) -> list[dict[str, float]]:  # fmt: skip
+    """Контроль качества целыми фото: брак — если нашёлся хотя бы один дефект.
+
+    Для каждой допустимой доли ложных тревог на годных фото — порог уверенности и доля пойманного брака.
+    Пусто, если в разметке нет годных или бракованных фото.
+    """
+    best = np.zeros(len(annotations))
+    position = {int(i): k for k, i in enumerate(annotations.image_ids)}
+    np.maximum.at(best, [position[int(i)] for i in detections[:, 0]], detections[:, 5])
+    bad = np.diff(annotations.object_start) > 0
+    if bad.all() or not bad.any():
+        return []
+    good = np.sort(best[~bad])[::-1]
+    rows = []
+    for share in alarms:
+        threshold = good[int(share * len(good))]  # тревога, если уверенность строго выше
+        rows.append({"threshold": float(threshold), "false_alarms": float((good > threshold).mean()),
+                     "caught": float((best[bad] > threshold).mean())})  # fmt: skip
+    return rows

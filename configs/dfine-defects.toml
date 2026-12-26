@@ -1,0 +1,14 @@
+# Поиск дефектов: дообучение D-FINE-S. У изделий нет верха и низа, поэтому добавлено отражение по вертикали.
+# Начальные веса: blikdet fetch s weights/dfine-s.pt
+kind = "dfine"
+size = "s"
+epochs = 6
+batch = 8
+learning_rate = 0.0004
+plain_epochs = 1
+evaluate_every = 2
+
+[augment]
+mosaic = 0.5
+scale = 0.3
+flip_vertical = 0.5
