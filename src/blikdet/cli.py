@@ -1,4 +1,4 @@
-"""Команды: blikdet fetch, split, train, evaluate, predict, learn, inspect, info."""
+"""Команды: blikdet fetch, split, train, evaluate, predict, learn, inspect, app, info."""
 
 import argparse
 
@@ -69,6 +69,12 @@ def main() -> None:
     p.add_argument("output", help="папка для картинок, report.csv и predictions.json")
     p.add_argument("--device", default=device)
 
+    p = commands.add_parser("app", help="открыть программу контроля изделий в браузере")
+    p.add_argument("--folder", default="products", help="где хранить снимки и модели")
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--no-browser", action="store_true", help="не открывать браузер")
+    p.add_argument("--device", default=device)
+
     commands.add_parser("info", help="параметры и FLOPs всех размеров")
     args = parser.parse_args()
 
@@ -76,6 +82,10 @@ def main() -> None:
         from .reference import fetch_backbone
 
         fetch_backbone(args.output)
+    elif args.command == "app":
+        from .app import run
+
+        run(args.folder, args.port, args.device, not args.no_browser)
     elif args.command == "learn":
         from .reference import learn
 

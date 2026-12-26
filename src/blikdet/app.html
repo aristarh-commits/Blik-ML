@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Контроль изделий</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%230b5d66'/><path d='M4 8.5l3 3 5-7' stroke='white' stroke-width='2' fill='none'/></svg>">
+<style>
+:root {
+  color-scheme: light dark;
+  --ground: #e9edee; --panel: #ffffff; --sunk: #f3f6f6; --ink: #14201f; --quiet: #546465; --line: #cfd8d9;
+  --act: #0b5d66; --act-ink: #ffffff; --act-soft: #dcecee;
+  --bad: #b3261e; --bad-soft: #fbe6e4; --good: #1b6b3c; --good-soft: #dff1e5; --warn: #7a5200; --warn-soft: #fdf0d0;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #0f1617; --panel: #182122; --sunk: #111a1b; --ink: #e6eded; --quiet: #9db0b1; --line: #324243;
+    --act: #5fc3cf; --act-ink: #06282c; --act-soft: #17383c;
+    --bad: #ff8f86; --bad-soft: #43201d; --good: #7fd6a0; --good-soft: #17382a; --warn: #f0c46a; --warn-soft: #3b2f13;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 15px/1.45 system-ui, "Segoe UI", Roboto, sans-serif; }
+button, input { font: inherit; color: inherit; }
+h1, h2, p { margin: 0; }
+h1 { font-size: 26px; line-height: 1.2; font-weight: 650; overflow-wrap: anywhere; }
+h2 { font-size: 17px; font-weight: 650; }
+.quiet { color: var(--quiet); }
+.small { font-size: 13px; }
+:focus-visible { outline: 2px solid var(--act); outline-offset: 2px; }
+
+.frame { display: grid; grid-template-columns: 216px minmax(0, 1fr); min-height: 100vh; }
+.shelf { background: var(--panel); border-right: 1px solid var(--line); padding: 20px 12px; }
+.shelf h2 { padding: 0 8px 12px; }
+.shelf ul { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 2px; }
+.shelf li button { width: 100%; text-align: left; background: none; border: 0; border-radius: 6px; padding: 8px; cursor: pointer; }
+.shelf li button:hover { background: var(--sunk); }
+.shelf li button[aria-current] { background: var(--act-soft); }
+.shelf li span { display: block; overflow-wrap: anywhere; }
+main { padding: 24px; max-width: 1500px; width: 100%; }
+.top { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; margin-bottom: 20px; }
+.work { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 20px; align-items: start; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px; display: grid; gap: 14px; }
+.panel > * { min-width: 0; }
+
+.button { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 7px 12px; cursor: pointer; white-space: nowrap; }
+.button:hover { border-color: var(--act); }
+.button.main { background: var(--act); border-color: var(--act); color: var(--act-ink); font-weight: 600; padding: 10px 16px; }
+.button:disabled { opacity: .5; cursor: default; }
+.link { border: 0; background: none; padding: 4px 0; color: var(--act); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+
+.drop { display: grid; gap: 2px; justify-items: center; text-align: center; border: 2px dashed var(--line); border-radius: 8px; background: var(--sunk); padding: 18px 12px; cursor: pointer; }
+.drop:hover, .drop.over { border-color: var(--act); background: var(--act-soft); }
+.drop:focus-within { outline: 2px solid var(--act); outline-offset: 2px; }
+.drop.off { opacity: .55; cursor: default; pointer-events: none; }
+.drop b { color: var(--act); font-weight: 600; }
+.drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+
+.thumbs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.thumb { position: relative; aspect-ratio: 1; border-radius: 5px; overflow: hidden; background: var(--sunk); }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb button { position: absolute; top: 3px; right: 3px; width: 24px; height: 24px; border: 0; border-radius: 4px; background: #000a; color: #fff; cursor: pointer; line-height: 1; opacity: 0; }
+.thumb:hover button, .thumb button:focus-visible { opacity: 1; }
+@media (hover: none) { .thumb button { opacity: 1; } }
+
+.note { border-radius: 6px; padding: 10px 12px; background: var(--warn-soft); display: grid; gap: 8px; }
+.note.error { background: var(--bad-soft); }
+.note b { color: var(--warn); }
+.note.error b { color: var(--bad); }
+.note ul { margin: 0; padding-left: 18px; max-height: 150px; overflow: auto; }
+.odd { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; align-items: center; }
+.odd img { width: 76px; height: 60px; object-fit: cover; border-radius: 4px; display: block; }
+.odd span { overflow-wrap: anywhere; }
+
+fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; }
+legend { padding: 0; margin-bottom: 6px; }
+.choice { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; align-items: baseline; cursor: pointer; }
+.choice span { grid-column: 2; }
+.choice input { accent-color: var(--act); margin: 0; }
+progress { width: 100%; height: 8px; accent-color: var(--act); display: block; }
+
+.bar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.tabs button { border: 0; background: none; border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+.tabs button:hover { background: var(--sunk); }
+.tabs button[aria-pressed=true] { background: var(--act-soft); font-weight: 600; }
+.out { display: flex; flex-wrap: wrap; gap: 0 16px; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(236px, 1fr)); gap: 14px; }
+.card { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; display: grid; grid-template-rows: auto 1fr; }
+.shot { position: relative; display: block; width: 100%; padding: 0; border: 0; background: var(--sunk); cursor: zoom-in; }
+.shot img { display: block; width: 100%; height: auto; }
+.shot i { position: absolute; border: 2px solid #ff3b30; box-shadow: 0 0 0 1px #fff9; border-radius: 2px; }
+.facts { padding: 12px; display: grid; gap: 10px; align-content: start; }
+.verdict { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.tag { font-weight: 650; border-radius: 5px; padding: 2px 9px; }
+.tag.bad { color: var(--bad); background: var(--bad-soft); }
+.tag.good { color: var(--good); background: var(--good-soft); }
+.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meter { position: relative; height: 8px; border-radius: 4px; background: var(--line); }
+.meter span { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--good); }
+.meter.bad span { background: var(--bad); }
+.meter::after { content: ""; position: absolute; left: 50%; top: -3px; bottom: -3px; width: 2px; background: var(--ink); }
+.say { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.say button { border: 1px solid var(--line); background: none; border-radius: 6px; padding: 6px; cursor: pointer; }
+.say button:hover { border-color: var(--ink); }
+.say button[aria-pressed=true].good { background: var(--good-soft); border-color: var(--good); color: var(--good); font-weight: 600; }
+.say button[aria-pressed=true].bad { background: var(--bad-soft); border-color: var(--bad); color: var(--bad); font-weight: 600; }
+
+.first { max-width: 560px; display: grid; gap: 18px; }
+.first form { display: flex; gap: 8px; }
+.first ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+input[type=text] { flex: 1; min-width: 0; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 10px 12px; }
+
+dialog { border: 0; border-radius: 10px; padding: 16px; background: var(--panel); color: inherit; width: min(1100px, 96vw); max-height: 96vh; }
+dialog::backdrop { background: #000a; }
+dialog .view { position: relative; width: fit-content; max-width: 100%; margin: 12px auto; }
+dialog .view img { display: block; max-width: 100%; max-height: 66vh; }
+dialog .view i { position: absolute; border: 3px solid #ff3b30; box-shadow: 0 0 0 1px #fff9; border-radius: 2px; }
+dialog .say { width: min(320px, 100%); }
+#lost { position: fixed; inset: auto 16px 16px; z-index: 5; justify-self: center; max-width: 520px; margin: auto; box-shadow: 0 4px 24px #0004; }
+
+@media (max-width: 1020px) { .work { grid-template-columns: minmax(0, 1fr); } .thumbs { grid-template-columns: repeat(auto-fill, minmax(68px, 1fr)); } }
+@media (max-width: 720px) {
+  .frame { grid-template-columns: minmax(0, 1fr); align-content: start; }
+  .shelf { border-right: 0; border-bottom: 1px solid var(--line); padding: 12px 16px; }
+  .shelf h2 { padding: 0 0 8px; }
+  main { padding: 16px; }
+  .top { flex-direction: column; gap: 8px; }
+}
+</style>
+</head>
+<body>
+<div class="frame">
+  <nav class="shelf" aria-label="Изделия">
+    <h2>Контроль изделий</h2>
+    <ul id="shelf"></ul>
+    <button class="button" id="another">Новое изделие</button>
+  </nav>
+  <main id="main" aria-live="off"></main>
+</div>
+<dialog id="zoom" aria-label="Фото крупно"></dialog>
+<div id="lost" class="note error" role="alert" hidden><b>Нет связи с программой</b><span>Похоже, её закрыли. Запустите программу снова, эта страница подключится сама.</span></div>
+
+<script>
+"use strict";
+const $ = (selector, root = document) => root.querySelector(selector);
+const esc = text => String(text).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const number = (value, digits = 2) => value.toLocaleString("ru", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const LARGEST = 60 * 2 ** 20;
+const LEVELS = [
+  [0.01, "Меньше ложных тревог", "Часть брака может пройти"],
+  [0.03, "Обычная", "Подходит для начала"],
+  [0.1, "Меньше пропусков", "Больше годных придётся смотреть самому"],
+];
+let products = [], current = null, filter = "all", allGood = false, busy = null, refused = null, level = null, zoomed = null;
+
+async function api(path, options = {}) {
+  let answer;
+  try {
+    answer = await fetch("/api/products" + path, { ...options, headers: { "X-Blikdet": "1" } });
+  } catch {
+    $("#lost").hidden = false;
+    throw new Error("нет связи с программой");
+  }
+  $("#lost").hidden = true;
+  const content = await answer.json();
+  if (!answer.ok) throw Object.assign(new Error(content.error), { status: answer.status });
+  return content;
+}
+const send = (path, content) => api(path, { method: "POST", body: JSON.stringify(content) });
+const photo = (id, width) => `/api/products/${current.id}/photos/${id}?w=${width}`;
+const boxes = check => check.mark === "good" ? "" : check.boxes.map(([x, y, w, h]) =>
+  `<i style="left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${h * 100}%"></i>`).join("");
+const running = () => current?.job?.state === "running";
+
+/* экран */
+
+function draw() {
+  const kept = document.activeElement?.dataset?.key;
+  drawShelf();
+  current ? drawProduct() : drawFirst();
+  if (kept) $(`[data-key="${CSS.escape(kept)}"]`)?.focus({ preventScroll: true });
+}
+
+function drawShelf() {
+  $("#shelf").innerHTML = products.map(p => `<li><button data-open="${p.id}" data-key="open-${p.id}" ${current?.id === p.id ? "aria-current=true" : ""}>
+    <span>${esc(p.name)}</span><span class="quiet small">${state(p)}</span></button></li>`).join("");
+  $("#another").hidden = !products.length;
+}
+
+function state(p) {
+  if (p.job?.state === "running") return "обучается";
+  if (!p.learned) return p.good_count < p.least ? "нужны годные фото" : "можно обучать";
+  return p.stale ? "нужно обучить заново" : "готова к проверке";
+}
+
+function drawFirst() {
+  document.title = "Контроль изделий";
+  $("#main").innerHTML = `<div class="first">
+    <h1>${products.length ? "Новое изделие" : "Начните с первого изделия"}</h1>
+    <form id="create"><input type="text" name="name" maxlength="80" required aria-label="Название изделия" placeholder="Например, крышка редуктора">
+      <button class="button main">Создать</button></form>
+    <p class="note error" id="wrong" role="alert" hidden></p>
+    <ol><li>Добавьте фото годных изделий: лучше от 50, хотя бы 10. Фото брака не нужны.</li>
+      <li>Обучите модель. На 100 фото уходит около минуты.</li>
+      <li>Добавляйте фото на проверку. Программа отметит всё, что не похоже на годное.</li></ol>
+    <p class="quiet">Снимайте одной камерой, на одном фоне и при одном свете. Фото остаются на этом компьютере.</p></div>`;
+  $("#create input").focus();
+}
+
+function drawProduct() {
+  const p = current;
+  document.title = p.name + " — контроль изделий";
+  $("#main").innerHTML = `
+    <header class="top"><div><h1>${esc(p.name)}</h1><p class="quiet">${summary(p)}</p></div>
+      <button class="link" id="remove">Удалить изделие</button></header>
+    ${refused ? `<div class="note error" role="alert" style="margin-bottom:20px"><b>${esc(refused.title)}</b>
+      ${refused.list.length ? `<ul class="small">${refused.list.map(t => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
+      <div><button class="link" id="forget">Понятно</button></div></div>` : ""}
+    <div class="work"><div style="display:grid;gap:20px">${goodPanel(p)}${learnPanel(p)}</div>${checkPanel(p)}</div>`;
+}
+
+function summary(p) {
+  if (running()) return "Идёт обучение, страницу можно закрыть";
+  if (!p.learned) return p.good_count < p.least ? `Добавьте годные фото: ${p.good_count} из ${p.least} необходимых` : "Годных фото достаточно, можно обучать";
+  const when = new Date(p.learned.when).toLocaleString("ru", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+  return `Модель обучена ${when} на ${p.learned.count} фото`;
+}
+
+function drop(kind, title, hint, off) {
+  const loading = busy?.kind === kind;
+  return `<label class="drop ${off || busy ? "off" : ""}" data-drop="${kind}">
+    <input type="file" multiple accept="image/*,.tif,.tiff,.bmp" data-key="pick-${kind}" ${off || busy ? "disabled" : ""}>
+    <b>${loading ? `${kind === "good" ? "Загружаю" : "Проверяю"}: ${busy.done} из ${busy.total}` : title}</b>
+    <span class="quiet small">${hint}</span></label>${loading ? `<progress max="${busy.total}" value="${busy.done}" aria-label="Ход загрузки"></progress>` : ""}`;
+}
+
+function goodPanel(p) {
+  const newest = [...p.good].reverse(), shown = allGood ? newest : newest.slice(0, 12);
+  const odd = p.learned?.odd ?? [];
+  return `<section class="panel"><div class="bar"><h2>Годные изделия</h2><span class="quiet">${p.good_count} фото</span></div>
+    ${drop("good", "Добавить годные фото", running() ? "Идёт обучение" : "Перетащите сюда файлы или папку либо нажмите", running())}
+    ${odd.length ? `<div class="note"><b>Проверьте эти фото</b><span class="small">Они сильно отличаются от остальных. Если на них брак, уберите их и обучите модель заново.</span>
+      ${odd.map(o => { const e = p.good.find(g => g.id === o.id); return `<div class="odd"><img src="${photo(o.id, 200)}" alt=""><div class="small"><span>${esc(e.name)}</span><br>
+        <button class="link" data-out="${o.id}" data-key="odd-${o.id}" ${running() ? "disabled" : ""}>Это брак, убрать</button><br>
+        <button class="link" data-fine="${o.id}" data-key="fine-${o.id}" ${running() ? "disabled" : ""}>Годное, оставить</button></div></div>`; }).join("")}</div>` : ""}
+    ${shown.length ? `<div class="thumbs">${shown.map(e => `<div class="thumb"><img loading="lazy" src="${photo(e.id, 160)}" alt="${esc(e.name)}" title="${esc(e.name)}">
+      <button data-out="${e.id}" data-key="out-${e.id}" aria-label="Убрать ${esc(e.name)}" ${running() ? "hidden" : ""}>✕</button></div>`).join("")}</div>` : ""}
+    ${newest.length > 12 ? `<div><button class="link" id="more" data-key="more">${allGood ? "Свернуть" : `Показать все ${newest.length}`}</button></div>` : ""}</section>`;
+}
+
+function learnPanel(p) {
+  const few = p.good_count < p.least, picked = level ?? p.false_alarms, changed = p.learned && picked !== p.learned.false_alarms;
+  const fresh = p.learned && !p.stale && !changed;
+  return `<section class="panel"><h2>Обучение</h2>
+    <fieldset ${running() ? "disabled" : ""}><legend class="quiet small">Строгость</legend>${LEVELS.map(([value, name, hint]) => `<label class="choice">
+      <input type="radio" name="level" value="${value}" data-key="level-${value}" ${value === picked ? "checked" : ""}>${name}<span class="quiet small">${hint}</span></label>`).join("")}</fieldset>
+    ${p.stale && !running() ? `<p class="note small">Годные фото изменились. Обучите модель заново, чтобы она это учла.</p>` : ""}
+    ${p.job?.state === "failed" ? `<div class="note error small" role="alert"><b>Обучить не получилось</b>${esc(p.job.error)}</div>` : ""}
+    ${running() ? `<div id="job">${job(p.job)}</div>` : `<button class="button ${fresh ? "" : "main"}" id="learn" data-key="learn" ${few || busy ? "disabled" : ""}>${p.learned ? "Обучить заново" : "Обучить"}</button>`}
+    ${few ? `<p class="quiet small">Нужно ещё ${p.least - p.good_count} фото.</p>` : p.good_count < 50 ? `<p class="quiet small">Лучше от 50 фото: ложных тревог будет меньше.</p>` : ""}</section>`;
+}
+const job = j => `<progress max="1" value="${j.progress}" aria-label="Ход обучения"></progress><p class="small" style="margin-top:6px">${esc(j.stage)}, ${Math.round(j.progress * 100)} %</p>`;
+
+const verdict = c => c.mark ?? (c.reject ? "bad" : "good");
+const FILTERS = { all: ["Все", () => true], bad: ["Брак", c => verdict(c) === "bad"], good: ["Годные", c => verdict(c) === "good"], open: ["Без вашего решения", c => !c.mark] };
+const visible = () => [...current.checks].reverse().filter(FILTERS[filter][1]);
+
+function checkPanel(p) {
+  const list = visible(), confirmed = p.checks.some(c => c.mark === "bad");
+  return `<section class="panel"><div class="bar"><h2>Проверка</h2>${p.checks.length ? `<div class="out small">
+      <a class="link" href="/api/products/${p.id}/report">Отчёт для Excel</a>${confirmed ? `<a class="link" href="/api/products/${p.id}/defects">Архив с браком</a>` : ""}
+      <button class="link" id="clear">Очистить</button></div>` : ""}</div>
+    ${drop("check", "Проверить фото", running() ? "Идёт обучение" : p.learned ? "Перетащите сюда файлы или папку либо нажмите" : "Сначала обучите модель", !p.learned || running())}
+    ${p.checks.length ? `<div class="tabs" role="group" aria-label="Какие фото показать">${Object.entries(FILTERS).map(([key, [name, fits]]) =>
+      `<button data-filter="${key}" data-key="filter-${key}" aria-pressed="${filter === key}">${name} ${p.checks.filter(fits).length}</button>`).join("")}</div>
+      ${accuracy(p.checks)}
+      ${list.length ? `<div class="cards">${list.map(card).join("")}</div>` : `<p class="quiet">Таких фото нет.</p>`}`
+    : p.learned ? `<p class="quiet">Здесь появятся результаты: решение по каждому фото и рамки там, где изделие отличается от годных.</p>` : ""}</section>`;
+}
+
+function accuracy(checks) {
+  const marked = checks.filter(c => c.mark);
+  if (!marked.length) return `<p class="quiet small">Отметьте, где модель права, а где нет. Ошибочно забракованные фото уйдут в годные, и после обучения модель их учтёт.</p>`;
+  const alarms = marked.filter(c => c.reject && c.mark === "good").length, missed = marked.filter(c => !c.reject && c.mark === "bad").length;
+  return `<p class="quiet small">Вы решили по ${marked.length} фото: ложных тревог ${alarms}, пропущенного брака ${missed}.</p>`;
+}
+
+function card(c) {
+  return `<article class="card"><button class="shot" data-zoom="${c.id}" data-key="zoom-${c.id}" aria-label="Открыть ${esc(c.name)} крупно"><img loading="lazy" src="${photo(c.id, 480)}" alt="">${boxes(c)}</button>
+    <div class="facts">${facts(c)}</div></article>`;
+}
+function facts(c) {
+  const words = { bad: "Брак", good: "Годное" }, model = c.reject ? "bad" : "good", final = verdict(c);
+  return `<div class="verdict"><span class="tag ${final}">${words[final]}</span><span class="name quiet small" title="${esc(c.name)}">${esc(c.name)}</span></div>
+    <div><div class="meter ${model}"><span style="width:${Math.min(c.deviation * 50, 100)}%"></span></div>
+      <p class="quiet small" style="margin-top:6px">${final === model ? "" : `Модель решила иначе: ${words[model].toLowerCase()}. `}Отклонение ${number(c.deviation)}, брак — больше 1</p></div>
+    <div class="say" role="group" aria-label="Ваше решение"><button class="good" data-say="good" data-id="${c.id}" data-key="good-${c.id}" aria-pressed="${c.mark === "good"}" ${running() ? "disabled" : ""}>Это годное</button>
+      <button class="bad" data-say="bad" data-id="${c.id}" data-key="bad-${c.id}" aria-pressed="${c.mark === "bad"}" ${running() ? "disabled" : ""}>Это брак</button></div>
+    ${c.mark === "good" ? `<p class="quiet small">Добавлено к годным фото.</p>` : ""}`;
+}
+
+function drawZoom() {
+  const c = current?.checks.find(c => c.id === zoomed), list = c ? visible() : [];
+  if (!c) return $("#zoom").close();
+  const place = list.indexOf(c);
+  $("#zoom").innerHTML = `<div class="bar"><h2 style="overflow-wrap:anywhere">${esc(c.name)}</h2><button class="button" id="shut" data-key="shut">Закрыть</button></div>
+    <div class="view"><img src="${photo(c.id, 1600)}" alt="">${boxes(c)}</div>
+    <div class="bar" style="align-items:end"><div style="display:grid;gap:10px;width:min(320px,100%)">${facts(c)}</div>
+      <div style="display:flex;gap:8px"><button class="button" data-step="-1" data-key="prev" ${place > 0 ? "" : "disabled"}>Предыдущее</button>
+      <button class="button" data-step="1" data-key="next" ${place >= 0 && place < list.length - 1 ? "" : "disabled"}>Следующее</button></div></div>`;
+}
+function step(by) {
+  const list = visible(), next = list[list.findIndex(c => c.id === zoomed) + by];
+  if (next) { zoomed = next.id; redrawZoom(); }
+}
+function redrawZoom() {
+  const kept = document.activeElement?.dataset?.key;
+  drawZoom();
+  const target = kept && $(`#zoom [data-key="${CSS.escape(kept)}"]:not(:disabled)`);
+  (target || $("#shut"))?.focus();
+}
+
+/* данные */
+
+async function refresh(id = current?.id) {
+  products = await api("");
+  current = products.some(p => p.id === id) ? await api("/" + id) : null;
+  draw();
+  if (running()) watch(current.id);
+}
+
+let watching = null;
+async function watch(id) {
+  if (watching === id) return;
+  watching = id;
+  while (watching === id && current?.id === id) {
+    await new Promise(done => setTimeout(done, 700));
+    let p;
+    try { p = await api("/" + id); } catch { continue; }
+    if (current?.id !== id) break;
+    if (p.job?.state === "running") { current.job = p.job; const place = $("#job"); if (place) place.innerHTML = job(p.job); continue; }
+    watching = null; level = null;
+    return refresh(id);
+  }
+  if (watching === id) watching = null;
+}
+
+async function upload(kind, found) {
+  if (busy || !found.length) return;
+  const id = current.id, problems = [];
+  let repeats = 0;
+  busy = { kind, done: 0, total: found.length };
+  refused = null;
+  draw();
+  for (const file of found) {
+    try {
+      if (file.size > LARGEST) throw new Error("больше 60 МБ");
+      const added = await api(`/${id}/${kind === "good" ? "good" : "checks"}?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
+      if (current?.id === id) {
+        const list = kind === "good" ? current.good : current.checks, old = list.findIndex(e => e.id === added.id);
+        if (old >= 0) list.splice(old, 1);
+        list.push(added);
+        if (kind === "good") current.good_count = list.length;
+      }
+    } catch (error) {
+      if (kind === "good" && error.status === 409) repeats += 1;
+      else problems.push(`${file.name}: ${error.message}`);
+      if (!$("#lost").hidden) { problems.push("Остальные фото не загружены"); break; }
+    }
+    busy.done += 1;
+    if (kind === "check" || busy.done % 5 === 0) draw();
+  }
+  busy = null;
+  if (repeats) problems.push(`Повторы, которые уже есть среди годных: ${repeats}`);
+  if (problems.length) refused = { title: problems.length === 1 && repeats ? "Часть фото уже была добавлена" : "Не все фото приняты", list: problems };
+  try { await refresh(current?.id); } catch { draw(); }
+}
+
+async function collect(transfer) {
+  const entries = [...transfer.items].map(i => i.webkitGetAsEntry?.()).filter(Boolean), found = [];
+  if (!entries.length) return [...transfer.files];
+  const walk = async entry => {
+    if (entry.isFile) return found.push(await new Promise((ok, no) => entry.file(ok, no)));
+    const reader = entry.createReader();
+    for (let part; (part = await new Promise((ok, no) => reader.readEntries(ok, no))).length;) for (const e of part) await walk(e);
+  };
+  for (const entry of entries) await walk(entry);
+  return found.filter(f => !/^(\.|thumbs\.db$|desktop\.ini$)/i.test(f.name)).sort((a, b) => a.name.localeCompare(b.name, "ru", { numeric: true }));
+}
+
+async function attempt(action) {
+  try { await action(); } catch (error) { refused = { title: error.message, list: [] }; draw(); }
+}
+
+/* действия */
+
+document.addEventListener("click", event => {
+  const b = event.target.closest("button");
+  if (event.target === $("#zoom")) return $("#zoom").close();
+  if (!b) return;
+  const id = current?.id;
+  if (b.dataset.open) attempt(async () => { filter = "all"; allGood = false; refused = null; level = null; await refresh(b.dataset.open); });
+  else if (b.id === "another") { current = null; refused = null; draw(); }
+  else if (b.id === "forget") { refused = null; draw(); }
+  else if (b.id === "more") { allGood = !allGood; draw(); }
+  else if (b.id === "learn") attempt(async () => { refused = null; await send(`/${id}/learn`, { false_alarms: level ?? current.false_alarms }); await refresh(); });
+  else if (b.id === "remove") { if (confirm(`Удалить «${current.name}» со всеми фото и моделью? Вернуть их будет нельзя.`)) attempt(async () => { await api("/" + id, { method: "DELETE" }); await refresh(); if (products.length) await refresh(products[0].id); }); }
+  else if (b.id === "clear") { if (confirm("Убрать все результаты проверки? Годные фото и модель останутся.")) attempt(async () => { await api(`/${id}/checks`, { method: "DELETE" }); await refresh(); }); }
+  else if (b.dataset.out) attempt(async () => { await api(`/${id}/good/${b.dataset.out}`, { method: "DELETE" }); await refresh(); });
+  else if (b.dataset.fine) attempt(async () => { await send(`/${id}/good/${b.dataset.fine}`, {}); await refresh(); });
+  else if (b.dataset.filter) { filter = b.dataset.filter; draw(); }
+  else if (b.dataset.zoom) { zoomed = b.dataset.zoom; drawZoom(); $("#zoom").showModal(); $("#shut").focus(); }
+  else if (b.id === "shut") $("#zoom").close();
+  else if (b.dataset.step) step(+b.dataset.step);
+  else if (b.dataset.say) attempt(async () => {
+    const check = current.checks.find(c => c.id === b.dataset.id);
+    await send(`/${id}/checks/${check.id}`, { mark: check.mark === b.dataset.say ? null : b.dataset.say });
+    const inside = $("#zoom").open;
+    await refresh();
+    if (inside) redrawZoom();
+  });
+});
+document.addEventListener("submit", event => {
+  event.preventDefault();
+  const name = new FormData(event.target).get("name");
+  send("", { name }).then(made => refresh(made.id)).catch(error => { $("#wrong").textContent = error.message; $("#wrong").hidden = false; });
+});
+document.addEventListener("change", event => {
+  const box = event.target.closest("[data-drop]");
+  if (box) upload(box.dataset.drop, [...event.target.files]);
+  if (event.target.name === "level") { level = +event.target.value; draw(); }
+});
+document.addEventListener("keydown", event => {
+  if ($("#zoom").open && event.key === "ArrowLeft") step(-1);
+  if ($("#zoom").open && event.key === "ArrowRight") step(1);
+});
+/* мимо рамки тоже не страшно: браузер не должен открыть фото вместо страницы */
+for (const kind of ["dragover", "dragleave", "drop"]) document.addEventListener(kind, async event => {
+  event.preventDefault();
+  const box = event.target.closest?.("[data-drop]:not(.off)");
+  document.querySelectorAll(".over").forEach(e => e !== box && e.classList.remove("over"));
+  box?.classList.toggle("over", kind === "dragover");
+  if (kind === "drop" && box) { const to = box.dataset.drop; upload(to, await collect(event.dataTransfer)); }
+});
+setInterval(() => { if (!$("#lost").hidden) refresh().catch(() => {}); }, 3000);
+refresh().then(() => products.length && refresh(products[0].id)).catch(() => {});
+</script>
+</body>
+</html>

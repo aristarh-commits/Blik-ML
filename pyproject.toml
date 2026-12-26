@@ -27,6 +27,7 @@ blikdet = "blikdet.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
+blikdet = ["app.html"]
 "blikdet.third_party.dfine" = ["LICENSE"]
 
 [tool.pytest.ini_options]

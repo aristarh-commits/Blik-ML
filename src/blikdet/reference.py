@@ -12,7 +12,9 @@ import csv
 import json
 import math
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import TextIO
 
 import cv2
 import numpy as np
@@ -138,16 +140,18 @@ def fetch_backbone(path: str | Path) -> None:
 
 
 @torch.inference_mode()
-def learn(source: str | Path, backbone: str | Path, output: str | Path, false_alarms: float = 0.03,
-          image_size: int = 896, device: str = "cpu") -> Reference:  # fmt: skip
-    """Запоминает годные изделия из папки и подбирает границу.
+def build(paths: list[Path], backbone: str | Path, false_alarms: float = 0.03, image_size: int = 896,
+          device: str = "cpu", progress: Callable[[float], None] = lambda share: None,
+          ) -> tuple[Reference, list[tuple[float, Path]]]:  # fmt: skip
+    """Запоминает годные изделия и подбирает границу. progress получает готовую долю работы от 0 до 1.
 
     Граница такая, чтобы ошибочно забраковать долю false_alarms годных. Каждое фото при этом оценивается так,
     будто модель его не видела: иначе оно выглядело бы идеальным и граница вышла бы слишком строгой.
+
+    Возвращает модель и подозрительные фото: во сколько раз каждое выходит за границу и где лежит.
     """
-    paths = list_images(Path(source))
     if len(paths) < LEAST_PHOTOS:
-        raise ValueError(f"в {source} {len(paths)} фото, нужно хотя бы {LEAST_PHOTOS}, а лучше от 50")
+        raise ValueError(f"годных фото {len(paths)}, нужно хотя бы {LEAST_PHOTOS}, а лучше от 50")
     if not 0 < false_alarms < 1:
         raise ValueError("доля ложных тревог должна быть больше 0 и меньше 1")
     model = Reference(image_size)
@@ -158,16 +162,20 @@ def learn(source: str | Path, backbone: str | Path, output: str | Path, false_al
     generator = torch.Generator().manual_seed(0)
     portion = -(-CANDIDATES // len(paths))
     pieces = []
-    for path in paths:
+    for i, path in enumerate(paths):
         patches = model.describe(read_image(path)).flatten(0, 1)
         pieces.append(patches[torch.randperm(len(patches), generator=generator)[:portion].to(device)])
+        progress(0.4 * (i + 1) / len(paths))
     owner = torch.arange(len(paths)).repeat_interleave(torch.tensor([len(p) for p in pieces])).to(device)
     candidates = torch.cat(pieces)
     chosen = select(candidates, BANK)
     model.bank, owner = candidates[chosen], owner[chosen]
 
     # у каждого фото — отклонения от участков, взятых с других фото
-    measured = [model.nearest(model.describe(read_image(path)), owner == i) for i, path in enumerate(paths)]
+    measured = []
+    for i, path in enumerate(paths):
+        measured.append(model.nearest(model.describe(read_image(path)), owner == i))
+        progress(0.45 + 0.55 * (i + 1) / len(paths))
     size = len(model.bank)
     counts = torch.stack([torch.bincount(numbers[:, 0], minlength=size) for _, numbers in measured])
     sums = torch.stack([torch.bincount(n[:, 0], d[:, 0].double(), size) for d, n in measured])
@@ -181,20 +189,31 @@ def learn(source: str | Path, backbone: str | Path, output: str | Path, false_al
     model.usual = usual(count, total)
     model.threshold.fill_(boundary(grades, false_alarms))
     top = ceiling(grades)
-    odd = sorted(((g, p) for g, p in zip(grades, paths) if g > top), reverse=True)
+    odd = sorted(((g / float(model.threshold), p) for g, p in zip(grades, paths) if g > top), reverse=True)
+    return model, odd
+
+
+def store(model: Reference, path: str | Path) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    state = {k: v.cpu() for k, v in model.state_dict().items()}
+    state["bank"] = state["bank"].half()  # вдвое меньше файл, на оценки не влияет
+    save({"kind": "reference", "image_size": model.image_size, "model": state}, path)
+
+
+def learn(source: str | Path, backbone: str | Path, output: str | Path, false_alarms: float = 0.03,
+          image_size: int = 896, device: str = "cpu") -> Reference:  # fmt: skip
+    """Запоминает годные изделия из папки и сохраняет модель в файл."""
+    paths = list_images(Path(source))
+    model, odd = build(paths, backbone, false_alarms, image_size, device)
     if odd:
         print("Эти фото сильно отличаются от остальных годных. Если на них брак, уберите их и повторите learn:")
         for value, path in odd:
-            print(f"  {path} — отклонение {value / float(model.threshold):.2f}")
+            print(f"  {path} — отклонение {value:.2f}")
     if (len(paths) + 1) * false_alarms < 1:
         print(f"Для {false_alarms:.1%} ложных тревог нужно хотя бы {math.ceil(1 / false_alarms) - 1} фото, "
               f"а здесь {len(paths)}: тревог будет больше")  # fmt: skip
-
-    output = Path(output)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    state = {k: v.cpu() for k, v in model.state_dict().items()}
-    state["bank"] = state["bank"].half()  # вдвое меньше файл, на оценки не влияет
-    save({"kind": "reference", "image_size": image_size, "model": state}, output)
+    store(model, output)
     print(f"{len(paths)} годных фото, запомнено {len(model.bank)} участков, граница {float(model.threshold):.3f}; {output}")
     return model
 
@@ -225,20 +244,34 @@ def regions(heat: np.ndarray, threshold: float, width: int, height: int) -> np.n
 
 
 @torch.inference_mode()
+def examine(model: Reference, image: np.ndarray) -> tuple[float, np.ndarray]:
+    """Отклонение фото в долях границы (больше 1 — брак) и рамки отличий, как у regions. У годного рамок нет."""
+    threshold = float(model.threshold)
+    heat = model.compare(model.describe(image)).float().cpu()
+    excess = grade(heat) / threshold
+    height, width = image.shape[:2]
+    return excess, regions(heat.numpy(), threshold, width, height) if excess > 1 else np.zeros((0, 6))
+
+
+def write_report(file: TextIO, rows: list[dict]) -> None:
+    """Таблица для русского Excel: точка с запятой и десятичная запятая. Файл открывать в utf-8-sig."""
+    table = csv.DictWriter(file, list(rows[0]), delimiter=";")
+    table.writeheader()
+    for row in rows:
+        table.writerow({k: str(v).replace(".", ",") if isinstance(v, float) else v for k, v in row.items()})
+
+
 def inspect(model: Reference, source: str | Path, output: str | Path) -> list[dict]:
     """Проверяет фото: картинки с отмеченными местами, report.csv для таблиц и predictions.json для разметки."""
     source, output = Path(source), Path(output)
     root = source if source.is_dir() else source.parent
-    names, threshold = ["отклонение"], float(model.threshold)
+    names = ["отклонение"]
     draft, report, seconds = new_draft(names), [], 0.0
     for path in list_images(source):
         image = read_image(path)
         started = time.perf_counter()
-        heat = model.compare(model.describe(image)).float().cpu()
-        excess = grade(heat) / threshold
+        excess, found = examine(model, image)
         seconds += time.perf_counter() - started
-        height, width = image.shape[:2]
-        found = regions(heat.numpy(), threshold, width, height) if excess > 1 else np.zeros((0, 6))
         name = path.relative_to(root)
         add_photo(draft, name.as_posix(), image, found)
         report.append({"фото": name.as_posix(), "решение": "брак" if excess > 1 else "годное",
@@ -247,11 +280,8 @@ def inspect(model: Reference, source: str | Path, output: str | Path) -> list[di
         target.parent.mkdir(parents=True, exist_ok=True)
         draw(image, found, names).save(target)
     (output / "predictions.json").write_text(json.dumps(draft, ensure_ascii=False, indent=1), encoding="utf-8")
-    # метка в начале файла, точка с запятой и десятичная запятая — для русского Excel
     with (output / "report.csv").open("w", encoding="utf-8-sig", newline="") as file:
-        table = csv.DictWriter(file, list(report[0]), delimiter=";")
-        table.writeheader()
-        table.writerows({**row, "отклонение": str(row["отклонение"]).replace(".", ",")} for row in report)
+        write_report(file, report)
     rejected = sum(row["решение"] == "брак" for row in report)
     print(f"{len(report)} фото: брак {rejected}, годных {len(report) - rejected}, "
           f"{1000 * seconds / len(report):.0f} мс на фото; результат в {output}")  # fmt: skip
