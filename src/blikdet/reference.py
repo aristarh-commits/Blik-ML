@@ -25,7 +25,7 @@ from torch.nn import functional as F
 from .checkpoint import save
 from .data import read_image
 from .predict import add_photo, draw, list_images, new_draft
-from .third_party.dfine import HGNetv2
+from .third_party.dfine.hgnetv2 import HGNetv2
 
 URL = "https://github.com/Peterande/storage/releases/download/dfinev1.0/PPHGNetV2_B4_stage1.pth"
 SHA256 = "a72ad8d32902c90f5fa07f642034955d0ed9149c46d4d97f0e2ec36344d24bea"

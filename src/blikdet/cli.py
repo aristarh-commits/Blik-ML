@@ -71,7 +71,7 @@ def main() -> None:
 
     p = commands.add_parser("app", help="открыть программу контроля изделий в браузере")
     p.add_argument("--folder", default="products", help="где хранить снимки и модели")
-    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--port", type=int, help="по умолчанию 8765, а если он занят — любой свободный")
     p.add_argument("--no-browser", action="store_true", help="не открывать браузер")
     p.add_argument("--device", default=device)
 
@@ -83,7 +83,7 @@ def main() -> None:
 
         fetch_backbone(args.output)
     elif args.command == "app":
-        from .app import run
+        from .desktop import run
 
         run(args.folder, args.port, args.device, not args.no_browser)
     elif args.command == "learn":

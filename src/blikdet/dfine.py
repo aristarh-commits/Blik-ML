@@ -15,7 +15,12 @@ from torch import Tensor, nn
 
 from .checkpoint import load_matching, save
 from .data import AugmentConfig
-from .third_party.dfine import DFINE, DFINECriterion, DFINETransformer, HGNetv2, HungarianMatcher, HybridEncoder
+from .third_party.dfine.dfine import DFINE
+from .third_party.dfine.dfine_criterion import DFINECriterion
+from .third_party.dfine.dfine_decoder import DFINETransformer
+from .third_party.dfine.hgnetv2 import HGNetv2
+from .third_party.dfine.hybrid_encoder import HybridEncoder
+from .third_party.dfine.matcher import HungarianMatcher
 
 URL = "https://github.com/Peterande/storage/releases/download/dfinev1.0/dfine_{}_coco.pth"
 SHA256 = {

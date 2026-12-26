@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Product control
+Name[ru]=Контроль изделий
+Comment=Find defects using photos of good products
+Comment[ru]=Поиск брака по фото годных изделий
+Exec=/opt/blik-control/bin/python3 -I -m blikdet.desktop --backbone /opt/blik-control/b4.pth --shortcut /usr/share/applications/blik-control.desktop
+Icon=blik-control
+Terminal=false
+StartupNotify=true
+Categories=Utility;
+Keywords=брак;дефект;контроль;качество;

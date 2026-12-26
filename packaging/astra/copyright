@@ -1,0 +1,14 @@
+Контроль изделий (blikdet)
+
+В пакет входят сторонние компоненты. Тексты их лицензий лежат рядом с ними
+в /opt/blik-control/lib/python3.12/site-packages/*.dist-info:
+
+  Python            Python Software Foundation License
+  PyTorch           BSD-3-Clause
+  NumPy             BSD-3-Clause
+  OpenCV (headless) Apache-2.0; входящая в неё FFmpeg — LGPL-2.1
+  Pillow            MIT-CMU
+
+  Код HGNetv2 и веса b4.pth — авторы D-FINE, Apache-2.0
+  (https://github.com/Peterande/D-FINE), текст лицензии:
+  /opt/blik-control/lib/python3.12/site-packages/blikdet/third_party/dfine/LICENSE

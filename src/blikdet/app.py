@@ -5,18 +5,18 @@
 """
 
 import hashlib
+import hmac
 import io
 import json
-import os
 import re
 import secrets
 import shutil
 import threading
 import time
-import webbrowser
 import zipfile
 from datetime import datetime
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, quote, urlsplit
@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 import cv2
 import numpy as np
 
+from .desktop import PAGE
 from .predict import SUFFIXES, add_photo, new_draft
 from .reference import LEAST_PHOTOS, Reference, build, examine, fetch_backbone, load_reference, store, write_report
 
@@ -49,9 +50,11 @@ def decode(data: bytes) -> np.ndarray:
 class Workshop:
     """Изделия, их снимки и модели. Все изменения product.json проходят под одним замком."""
 
-    def __init__(self, folder: str | Path, device: str = "cpu", image_size: int = 896):
+    def __init__(self, folder: str | Path, device: str = "cpu", image_size: int = 896,
+                 backbone: str | Path | None = None):  # fmt: skip
         self.folder, self.device, self.image_size = Path(folder), device, image_size
-        self.folder.mkdir(parents=True, exist_ok=True)
+        self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.backbone = Path(backbone) if backbone else self.folder / "b4.pth"
         self.lock = threading.RLock()
         self.job: dict | None = None  # текущее или последнее обучение
         self.models: dict[str, tuple[str, Reference]] = {}
@@ -205,13 +208,12 @@ class Workshop:
     def _learn(self, product: str, good: list[dict], false_alarms: float) -> None:
         job, started = self.job, time.perf_counter()
         try:
-            backbone = self.folder / "b4.pth"
-            if not backbone.exists():
+            if not self.backbone.exists():
                 job["stage"] = "Скачиваю основу, 54 МБ — только в первый раз"
-                fetch_backbone(backbone)
+                fetch_backbone(self.backbone)
             job["stage"] = "Запоминаю годные изделия"
             photos = self.folder / product / "photos"
-            model, odd = build([photos / e["file"] for e in good], backbone, false_alarms, self.image_size, self.device,
+            model, odd = build([photos / e["file"] for e in good], self.backbone, false_alarms, self.image_size, self.device,
                                lambda share: job.update(progress=round(0.9 * share, 3)))  # fmt: skip
             store(model, self.folder / product / "model.pt")
             number = {e["file"]: e["id"] for e in good}
@@ -352,6 +354,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "blikdet"
     protocol_version = "HTTP/1.1"
     workshop: Workshop
+    key: str
 
     def do_GET(self) -> None:
         self._serve("GET")
@@ -366,13 +369,16 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _serve(self, method: str) -> None:
-        self.unread = int(self.headers.get("Content-Length") or 0)
+        self.unread, self.entering = int(self.headers.get("Content-Length") or 0), False
         try:
             self._guard(method)
             address = urlsplit(self.path)
             query = {k: v[-1] for k, v in parse_qs(address.query).items()}
             self._route(method, PurePosixPath(address.path).parts[1:], query)
         except Refusal as refusal:
+            if method == "GET" and urlsplit(self.path).path == "/":
+                page = PAGE.format(title="Программа вас не узнала", text=str(refusal), refresh="")
+                return self._send(page.encode(), "text/html; charset=utf-8", status=refusal.status)
             self._json({"error": str(refusal)}, refusal.status)
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True
@@ -380,19 +386,32 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": f"внутренняя ошибка: {error}"}, 500)
 
     def _guard(self, method: str) -> None:
-        """Чужие страницы, открытые в том же браузере, не должны управлять программой."""
+        """Программой управляет только её страница: не чужой сайт и не другой пользователь этого компьютера."""
         port = self.server.server_address[1]
         if self.headers.get("Host") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
             raise Refusal("неизвестный адрес", 403)
         # такой заголовок чужая страница без разрешения сервера послать не может
         if method != "GET" and self.headers.get("X-Blikdet") != "1":
             raise Refusal("запрос не со страницы программы", 403)
+        # ключ приходит в адресе при открытии программы, дальше браузер хранит его сам
+        self.entering = hmac.compare_digest(parse_qs(urlsplit(self.path).query).get("key", [""])[-1].encode(), self.key.encode())
+        cookies = SimpleCookie(self.headers.get("Cookie") or "")
+        known = cookies[self._cookie].value if self._cookie in cookies else ""
+        if not self.entering and not hmac.compare_digest(known.encode(), self.key.encode()):
+            raise Refusal("откройте программу её значком: так она узнает вас", 403)
+
+    @property
+    def _cookie(self) -> str:
+        return f"blikdet-{self.server.server_address[1]}"
 
     def _route(self, method: str, parts: tuple[str, ...], query: dict[str, str]) -> None:
         w = self.workshop
         if method == "GET" and not parts:
             page = files("blikdet").joinpath("app.html").read_bytes()
             return self._send(page, "text/html; charset=utf-8")
+        if (method, *parts) == ("POST", "api", "quit"):
+            self._json(None)
+            return threading.Thread(target=self.server.shutdown).start()
         if parts[:2] != ("api", "products"):
             raise Refusal("такой страницы нет", 404)
         parts = parts[2:]
@@ -456,6 +475,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "private, max-age=31536000, immutable" if keep else "no-store")
+        if self.entering:  # со Strict вместо Lax Firefox не посылает ключ при обновлении страницы, открытой из файла
+            self.send_header("Set-Cookie", f"{self._cookie}={self.key}; Path=/; HttpOnly; SameSite=Lax")
         if download:
             self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{quote(download)}")
         if self.unread:  # тело не прочитано: следующий запрос по этому соединению был бы испорчен
@@ -465,27 +486,5 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
-class Server(ThreadingHTTPServer):
-    daemon_threads = True
-    # Windows с этим флагом пустила бы на тот же порт вторую копию программы, и они портили бы данные друг друга
-    allow_reuse_address = os.name != "nt"
-
-
-def serve(workshop: Workshop, port: int) -> Server:
-    handler = type("Handler", (Handler,), {"workshop": workshop})
-    return Server(("127.0.0.1", port), handler)
-
-
-def run(folder: str | Path, port: int = 8765, device: str = "cpu", browser: bool = True) -> None:
-    try:
-        server = serve(Workshop(folder, device), port)
-    except OSError:
-        raise SystemExit(f"порт {port} занят: программа уже открыта? Другой порт — ключ --port") from None
-    address = f"http://127.0.0.1:{server.server_address[1]}"
-    print(f"Программа работает: {address}\nСнимки и модели — в папке {Path(folder).resolve()}\nЗакрыть — Ctrl+C")
-    if browser:
-        webbrowser.open(address)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        print("\nЗакрыто")
+def handler(workshop: Workshop, key: str) -> type[Handler]:
+    return type("Handler", (Handler,), {"workshop": workshop, "key": key})

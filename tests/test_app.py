@@ -14,8 +14,12 @@ import pytest
 import torch
 
 from blikdet import reference
-from blikdet.app import Workshop, serve
+from blikdet.app import Workshop, handler
+from blikdet.desktop import Server
 from blikdet.reference import Reference
+
+
+KEY = "secret-key"
 
 
 def photo(seed, spot=False):
@@ -30,11 +34,13 @@ def photo(seed, spot=False):
 class Client:
     def __init__(self, port):
         self.base = f"http://127.0.0.1:{port}"
+        self.cookie = f"blikdet-{port}={KEY}"
 
     def raw(self, method, path, body=None, headers=None):
         if isinstance(body, dict):
             body = json.dumps(body).encode()
         headers = {"X-Blikdet": "1"} if headers is None else headers
+        headers = {"Cookie": self.cookie, **headers}
         request = urllib.request.Request(self.base + path, body, headers, method=method)
         try:
             with urllib.request.urlopen(request, timeout=30) as answer:
@@ -65,7 +71,7 @@ def client(tmp_path, monkeypatch):
     folder.mkdir()
     torch.manual_seed(0)
     torch.save(Reference(256).backbone.state_dict(), folder / "b4.pth")
-    server = serve(Workshop(folder, image_size=256), 0)
+    server = Server(("127.0.0.1", 0), handler(Workshop(folder, image_size=256), KEY))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     client = Client(server.server_address[1])
     client.folder = folder
@@ -190,3 +196,16 @@ def test_other_pages_cannot_use_the_program(client, product):
     status, content = client("POST", f"/{product}/good?name={quote('../../x.png')}", photo(50))
     assert status == 200 and content["name"] == "x.png" and content["file"] == content["id"] + ".png"
     assert client.raw("GET", "/")[0] == 200
+
+
+def test_other_users_need_the_key(client, product):
+    """На одном компьютере бывает несколько пользователей: чужую программу открыть нельзя."""
+    for headers in ({"Cookie": ""}, {"Cookie": client.cookie + "x"}, {"Cookie": "другое".encode().decode("latin-1")}):
+        status, page, _ = client.raw("GET", "/", headers=headers)
+        assert status == 403 and "значком" in page.decode() and "<title>" in page.decode()
+        assert client.raw("GET", "/api/products", headers=headers)[0] == 403
+        assert client.raw("POST", "/api/quit", {}, headers={"X-Blikdet": "1", **headers})[0] == 403
+    assert client.raw("GET", "/?key=wrong", headers={"Cookie": ""})[0] == 403
+    status, _, answer = client.raw("GET", f"/?key={KEY}", headers={"Cookie": ""})
+    assert status == 200 and client.cookie in answer["Set-Cookie"] and "HttpOnly; SameSite=Lax" in answer["Set-Cookie"]
+    assert client.raw("GET", "/")[2]["Set-Cookie"] is None

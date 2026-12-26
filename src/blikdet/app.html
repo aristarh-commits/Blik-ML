@@ -33,7 +33,8 @@ h2 { font-size: 17px; font-weight: 650; }
 .frame { display: grid; grid-template-columns: 216px minmax(0, 1fr); min-height: 100vh; }
 .shelf { background: var(--panel); border-right: 1px solid var(--line); padding: 20px 12px; }
 .shelf h2 { padding: 0 8px 12px; }
-.shelf ul { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 2px; }
+.shelf { display: flex; flex-direction: column; align-items: flex-start; }
+.shelf ul { width: 100%; list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 2px; }
 .shelf li button { width: 100%; text-align: left; background: none; border: 0; border-radius: 6px; padding: 8px; cursor: pointer; }
 .shelf li button:hover { background: var(--sunk); }
 .shelf li button[aria-current] { background: var(--act-soft); }
@@ -123,6 +124,7 @@ dialog .say { width: min(320px, 100%); }
 
 @media (max-width: 1020px) { .work { grid-template-columns: minmax(0, 1fr); } .thumbs { grid-template-columns: repeat(auto-fill, minmax(68px, 1fr)); } }
 @media (max-width: 720px) {
+  .shelf { align-items: stretch; } .shelf .button, .shelf .link { align-self: flex-start; }
   .frame { grid-template-columns: minmax(0, 1fr); align-content: start; }
   .shelf { border-right: 0; border-bottom: 1px solid var(--line); padding: 12px 16px; }
   .shelf h2 { padding: 0 0 8px; }
@@ -137,6 +139,7 @@ dialog .say { width: min(320px, 100%); }
     <h2>Контроль изделий</h2>
     <ul id="shelf"></ul>
     <button class="button" id="another">Новое изделие</button>
+    <button class="link small" id="quit">Закрыть программу</button>
   </nav>
   <main id="main" aria-live="off"></main>
 </div>
@@ -145,6 +148,7 @@ dialog .say { width: min(320px, 100%); }
 
 <script>
 "use strict";
+if (location.search) history.replaceState(null, "", "/");  // ключ уже у браузера, в адресной строке он не нужен
 const $ = (selector, root = document) => root.querySelector(selector);
 const esc = text => String(text).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const number = (value, digits = 2) => value.toLocaleString("ru", { minimumFractionDigits: digits, maximumFractionDigits: digits });
@@ -391,6 +395,13 @@ async function collect(transfer) {
   return found.filter(f => !/^(\.|thumbs\.db$|desktop\.ini$)/i.test(f.name)).sort((a, b) => a.name.localeCompare(b.name, "ru", { numeric: true }));
 }
 
+async function quit() {
+  try { await fetch("/api/quit", { method: "POST", headers: { "X-Blikdet": "1" } }); } catch { /* уже закрыта */ }
+  clearInterval(retry); watching = null;
+  document.title = "Программа закрыта";
+  document.body.innerHTML = `<div class="first" style="margin:15vh auto;padding:0 20px"><h1>Программа закрыта</h1><p>Эту вкладку можно закрыть. Чтобы продолжить, откройте программу снова.</p></div>`;
+}
+
 async function attempt(action) {
   try { await action(); } catch (error) { refused = { title: error.message, list: [] }; draw(); }
 }
@@ -409,6 +420,7 @@ document.addEventListener("click", event => {
   else if (b.id === "learn") attempt(async () => { refused = null; await send(`/${id}/learn`, { false_alarms: level ?? current.false_alarms }); await refresh(); });
   else if (b.id === "remove") { if (confirm(`Удалить «${current.name}» со всеми фото и моделью? Вернуть их будет нельзя.`)) attempt(async () => { await api("/" + id, { method: "DELETE" }); await refresh(); if (products.length) await refresh(products[0].id); }); }
   else if (b.id === "clear") { if (confirm("Убрать все результаты проверки? Годные фото и модель останутся.")) attempt(async () => { await api(`/${id}/checks`, { method: "DELETE" }); await refresh(); }); }
+  else if (b.id === "quit") { if (confirm(products.some(p => p.job?.state === "running") ? "Идёт обучение, оно прервётся. Закрыть программу?" : "Закрыть программу? Фото и модели сохранятся.")) quit(); }
   else if (b.dataset.out) attempt(async () => { await api(`/${id}/good/${b.dataset.out}`, { method: "DELETE" }); await refresh(); });
   else if (b.dataset.fine) attempt(async () => { await send(`/${id}/good/${b.dataset.fine}`, {}); await refresh(); });
   else if (b.dataset.filter) { filter = b.dataset.filter; draw(); }
@@ -445,8 +457,9 @@ for (const kind of ["dragover", "dragleave", "drop"]) document.addEventListener(
   box?.classList.toggle("over", kind === "dragover");
   if (kind === "drop" && box) { const to = box.dataset.drop; upload(to, await collect(event.dataTransfer)); }
 });
-setInterval(() => { if (!$("#lost").hidden) refresh().catch(() => {}); }, 3000);
-refresh().then(() => products.length && refresh(products[0].id)).catch(() => {});
+const retry = setInterval(() => { if (!$("#lost").hidden) refresh().catch(() => {}); }, 3000);
+if (!window.HTMLDialogElement) document.body.innerHTML = `<p class="note error">Браузер устарел, страница в нём не работает. Нужен Firefox 98 или новее, Chromium 88 или новее.</p>`;
+else refresh().then(() => products.length && refresh(products[0].id)).catch(() => {});
 </script>
 </body>
 </html>

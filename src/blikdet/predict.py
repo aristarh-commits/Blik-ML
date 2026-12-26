@@ -10,7 +10,6 @@ from PIL import Image, ImageDraw, ImageFont
 from torch import nn
 
 from .data import read_image
-from .evaluate import Canvas, find
 
 SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
 COLORS = ("#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#008080", "#9a6324", "#800000", "#808000", "#000075")
@@ -47,6 +46,8 @@ def add_photo(draft: dict, name: str, image, table) -> None:
 def predict(model: nn.Module, names: list[str], source: str | Path, output: str | Path,
             threshold: float = 0.4) -> dict:  # fmt: skip
     """Обрабатывает файл или папку. predictions.json можно загрузить в программу разметки как черновик."""
+    from .evaluate import Canvas, find  # программе контроля изделий эти библиотеки не нужны
+
     source, output = Path(source), Path(output)
     root = source if source.is_dir() else source.parent
     device = next(model.parameters()).device
