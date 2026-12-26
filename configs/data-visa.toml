@@ -1,0 +1,5 @@
+# Набор дефектов VisA после scripts/prepare_visa.py
+train_images = "data/visa"
+train_annotations = "data/visa/coco/train.json"
+val_images = "data/visa"
+val_annotations = "data/visa/coco/test.json"
