@@ -25,6 +25,24 @@ def list_images(source: Path) -> list[Path]:
     return found
 
 
+def new_draft(names: list[str]) -> dict:
+    """Пустая разметка в формате COCO."""
+    return {"images": [], "annotations": [], "categories": [{"id": k, "name": n} for k, n in enumerate(names)]}
+
+
+def add_photo(draft: dict, name: str, image, table) -> None:
+    """Добавляет фото и найденное на нём. Строки table: x1, y1, x2, y2, уверенность, класс."""
+    number = len(draft["images"])
+    height, width = image.shape[:2]
+    draft["images"].append({"id": number, "file_name": name, "width": width, "height": height})
+    for x1, y1, x2, y2, score, label in table.tolist():
+        box = [round(v, 1) for v in (x1, y1, x2 - x1, y2 - y1)]
+        draft["annotations"].append({
+            "id": len(draft["annotations"]) + 1, "image_id": number, "category_id": int(label), "bbox": box,
+            "area": round(box[2] * box[3], 1), "iscrowd": 0, "score": round(score, 3),
+        })  # fmt: skip
+
+
 @torch.inference_mode()
 def predict(model: nn.Module, names: list[str], source: str | Path, output: str | Path,
             threshold: float = 0.4) -> dict:  # fmt: skip
@@ -32,9 +50,9 @@ def predict(model: nn.Module, names: list[str], source: str | Path, output: str 
     source, output = Path(source), Path(output)
     root = source if source.is_dir() else source.parent
     device = next(model.parameters()).device
-    result = {"images": [], "annotations": [], "categories": [{"id": k, "name": n} for k, n in enumerate(names)]}
+    result = new_draft(names)
     seconds = 0.0
-    for number, path in enumerate(list_images(source)):
+    for path in list_images(source):
         image = read_image(path)
         started = time.perf_counter()
         canvas = Canvas.of(image, model.image_size, model.stretch)
@@ -43,14 +61,7 @@ def predict(model: nn.Module, names: list[str], source: str | Path, output: str 
         table = table[table[:, 4] >= threshold]
 
         name = path.relative_to(root)
-        height, width = image.shape[:2]
-        result["images"].append({"id": number, "file_name": name.as_posix(), "width": width, "height": height})
-        for x1, y1, x2, y2, score, label in table.tolist():
-            box = [round(v, 1) for v in (x1, y1, x2 - x1, y2 - y1)]
-            result["annotations"].append({
-                "id": len(result["annotations"]) + 1, "image_id": number, "category_id": int(label), "bbox": box,
-                "area": round(box[2] * box[3], 1), "iscrowd": 0, "score": round(score, 3),
-            })  # fmt: skip
+        add_photo(result, name.as_posix(), image, table)
         target = output / name
         target.parent.mkdir(parents=True, exist_ok=True)
         draw(image, table, names).save(target)

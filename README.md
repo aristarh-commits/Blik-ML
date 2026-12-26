@@ -42,7 +42,27 @@ blikdet train configs/dfine-s.toml --data configs/data-custom.toml --weights wei
 
 Когда появится GPU, та же разметка подойдёт для собственной сети: достаточно сменить рецепт.
 
-### Поиск дефектов
+### Поиск дефектов: только годные изделия
+
+Фото брака не нужны. Снимите 50–100 годных изделий с той же камеры, фоном и светом, что будут в работе, и положите в одну папку:
+
+```bash
+blikdet fetch b4 weights/b4.pth
+```
+
+```bash
+blikdet learn photos/good weights/my-product.pt
+```
+
+```bash
+blikdet inspect weights/my-product.pt photos/check out
+```
+
+В папке `out` появятся картинки с отмеченными местами, `report.csv` с решением по каждому фото (открывается в Excel) и `predictions.json` — черновик разметки. Если ложных тревог много, повторите `learn` с `--false-alarms 0.01`: их станет меньше, но и брака модель пропустит больше.
+
+На 12 изделиях набора VisA по 100 годным фото модель ловит в среднем 78 % брака при 6 % ложных тревог, от 33 до 100 % в зависимости от изделия. Сравнение путей — в [docs/defects.md](docs/defects.md).
+
+### Поиск дефектов: свои фото с браком
 
 Для дефектов есть отдельный рецепт `configs/dfine-defects.toml`. Команда `evaluate` показывает, какую долю бракованных фото модель ловит и сколько даёт ложных тревог, поэтому в проверочной части нужны и годные изделия.
 
@@ -116,6 +136,7 @@ blikdet evaluate runs/coco-s/best.pt --data configs/data-coco.toml --mode one
 | `src/blikdet/evaluate.py` | Подсчёт mAP |
 | `src/blikdet/train.py` | Цикл обучения, общий для обеих моделей |
 | `src/blikdet/dfine.py` | Временная основа: сборка и дообучение D-FINE |
+| `src/blikdet/reference.py` | Поиск отклонений по годным образцам |
 | `src/blikdet/predict.py`, `split.py` | Распознавание фото и деление разметки |
 | `src/blikdet/third_party/dfine/` | Код авторов D-FINE под Apache 2.0, с лицензией |
 | `configs/` | Рецепты: `dfine-*` — дообучение, остальные — собственная сеть |

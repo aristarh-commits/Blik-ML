@@ -1,4 +1,4 @@
-"""Команды: blikdet fetch, split, train, evaluate, predict, info."""
+"""Команды: blikdet fetch, split, train, evaluate, predict, learn, inspect, info."""
 
 import argparse
 
@@ -20,8 +20,8 @@ def main() -> None:
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
-    p = commands.add_parser("fetch", help="скачать готовую D-FINE, обученную на COCO")
-    p.add_argument("size", choices=("n", "s"))
+    p = commands.add_parser("fetch", help="скачать готовые веса")
+    p.add_argument("size", choices=("n", "s", "b4"), help="n, s — D-FINE, обученная на COCO; b4 — основа для learn")
     p.add_argument("output", help="куда сохранить, например weights/dfine-s.pt")
 
     p = commands.add_parser("split", help="поделить разметку COCO на обучающую и проверочную")
@@ -55,10 +55,37 @@ def main() -> None:
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--device", default=device)
 
+    p = commands.add_parser("learn", help="запомнить годные изделия: фото брака не нужны")
+    p.add_argument("photos", help="папка, где только годные изделия")
+    p.add_argument("output", help="куда сохранить модель")
+    p.add_argument("--backbone", default="weights/b4.pth", help="файл от команды fetch b4")
+    p.add_argument("--false-alarms", type=float, default=0.03, help="допустимая доля ложных тревог на годных")
+    p.add_argument("--image-size", type=int, default=896)
+    p.add_argument("--device", default=device)
+
+    p = commands.add_parser("inspect", help="найти отличия от годных изделий")
+    p.add_argument("weights", help="модель от команды learn")
+    p.add_argument("source", help="фото или папка")
+    p.add_argument("output", help="папка для картинок, report.csv и predictions.json")
+    p.add_argument("--device", default=device)
+
     commands.add_parser("info", help="параметры и FLOPs всех размеров")
     args = parser.parse_args()
 
-    if args.command == "fetch":
+    if args.command == "fetch" and args.size == "b4":
+        from .reference import fetch_backbone
+
+        fetch_backbone(args.output)
+    elif args.command == "learn":
+        from .reference import learn
+
+        learn(args.photos, args.backbone, args.output, args.false_alarms, args.image_size, args.device)
+    elif args.command == "inspect":
+        from .reference import inspect, load_reference
+
+        model = load_reference(args.weights).to(args.device, memory_format=torch.channels_last)
+        inspect(model, args.source, args.output)
+    elif args.command == "fetch":
         from .dfine import fetch
 
         fetch(args.size, args.output)
